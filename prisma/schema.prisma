@@ -1,0 +1,119 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  CUSTOMER
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+}
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  role         Role
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  services Service[]
+  bookings Booking[]
+
+  @@index([deletedAt])
+}
+
+model Service {
+  id              String    @id @default(uuid())
+  ownerId         String
+  owner           User      @relation(fields: [ownerId], references: [id])
+  name            String
+  description     String?
+  durationMinutes Int
+  price           Decimal   @db.Decimal(10, 2)
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  availability Availability[]
+  bookings     Booking[]
+
+  @@index([ownerId])
+  @@index([deletedAt])
+}
+
+model Availability {
+  id        String    @id @default(uuid())
+  serviceId String
+  service   Service   @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  dayOfWeek Int
+  startTime String
+  endTime   String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  // NOTE: uniqueness on (serviceId, dayOfWeek, startTime) is enforced by a
+  // PARTIAL unique index (WHERE "deletedAt" IS NULL) added via raw SQL in
+  // prisma/migrations/.../migration.sql — Prisma's schema language cannot
+  // express partial indexes, so it is intentionally NOT declared as @@unique
+  // here. See DESIGN.md "Soft Delete Strategy" for the full explanation.
+  @@index([serviceId])
+  @@index([deletedAt])
+}
+
+model Booking {
+  id         String        @id @default(uuid())
+  serviceId  String
+  service    Service       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  customerId String
+  customer   User          @relation(fields: [customerId], references: [id])
+  startTime  DateTime
+  endTime    DateTime
+  status     BookingStatus @default(CONFIRMED)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  deletedAt  DateTime?
+
+  // NOTE: double-booking protection is enforced by a PARTIAL unique index on
+  // (serviceId, startTime) WHERE status IN ('PENDING','CONFIRMED'), added via
+  // raw SQL. A plain @@unique here would block rebooking a slot forever after
+  // a single cancellation, which was a real bug in an earlier version of this
+  // schema. See DESIGN.md for details. `deletedAt` is reserved for future
+  // administrative purge tooling; it is not used by current business logic
+  // since a booking's lifecycle is fully governed by `status`.
+  @@index([customerId])
+  @@index([serviceId])
+}
+
+/// Immutable audit trail of business-significant events (booking created,
+/// cancelled, status changed; service/availability created, deleted; user
+/// registered/logged in). Written best-effort — a logging failure must never
+/// fail the request that triggered it (see AuditService).
+model AuditLog {
+  id         String   @id @default(uuid())
+  action     String
+  entityType String
+  entityId   String
+  actorId    String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([createdAt])
+}
